@@ -4,6 +4,8 @@ import { useState } from "react";
 import { useNetworkVariable } from "../networkConfig";
 import { ListHero } from "../types/hero";
 import { buyHero } from "../utility/marketplace/buy_hero";
+import { updateListingPrice } from "../utility/marketplace/update_listing_price";
+import { cancelListing } from "../utility/marketplace/cancel_listing";
 import { delist } from "../utility/admin/delist";
 import { changePrice } from "../utility/admin/change_price";
 import { RefreshProps } from "../types/props";
@@ -14,6 +16,7 @@ export default function SharedObjects({ refreshKey, setRefreshKey }: RefreshProp
   const suiClient = useSuiClient();
   const [isBuying, setIsBuying] = useState<{ [key: string]: boolean }>({});
   const [isDelisting, setIsDelisting] = useState<{ [key: string]: boolean }>({});
+  const [isCancelling, setIsCancelling] = useState<{ [key: string]: boolean }>({});
   const [isChangingPrice, setIsChangingPrice] = useState<{ [key: string]: boolean }>({});
   const [newPrice, setNewPrice] = useState<{ [key: string]: string }>({});
   const { mutate: signAndExecute } = useSignAndExecuteTransaction();
@@ -38,6 +41,16 @@ export default function SharedObjects({ refreshKey, setRefreshKey }: RefreshProp
 
   const isAdmin = (adminCap?.data?.length ?? 0) > 0;
   const adminCapId = adminCap?.data?.[0]?.data?.objectId;
+
+  console.log("🔍 Admin Debug:", {
+    account: account?.address,
+    packageId,
+    adminCapData: adminCap?.data,
+    adminCapLength: adminCap?.data?.length,
+    isAdmin,
+    adminCapId,
+    structType: `${packageId}::marketplace::AdminCap`
+  });
 
   const { data: listedEvents, isPending: eventsLoading } = useSuiClientQuery(
     "queryEvents",
@@ -154,6 +167,63 @@ export default function SharedObjects({ refreshKey, setRefreshKey }: RefreshProp
     );
   };
 
+  const handleUpdateMyPrice = (listHeroId: string, price: string) => {
+    if (!packageId || !price.trim()) return;
+    
+    setIsChangingPrice(prev => ({ ...prev, [listHeroId]: true }));
+    
+    const tx = updateListingPrice(packageId, listHeroId, price);
+    signAndExecute(
+      { transaction: tx },
+      {
+        onSuccess: async ({ digest }) => {
+          await suiClient.waitForTransaction({
+            digest,
+            options: {
+              showEffects: true,
+              showObjectChanges: true,
+            },
+          });
+          
+          setNewPrice(prev => ({ ...prev, [listHeroId]: "" }));
+          setRefreshKey(refreshKey + 1);
+          setIsChangingPrice(prev => ({ ...prev, [listHeroId]: false }));
+        },
+        onError: () => {
+          setIsChangingPrice(prev => ({ ...prev, [listHeroId]: false }));
+        }
+      }
+    );
+  };
+
+  const handleCancelMyListing = (listHeroId: string) => {
+    if (!packageId) return;
+    
+    setIsCancelling(prev => ({ ...prev, [listHeroId]: true }));
+    
+    const tx = cancelListing(packageId, listHeroId);
+    signAndExecute(
+      { transaction: tx },
+      {
+        onSuccess: async ({ digest }) => {
+          await suiClient.waitForTransaction({
+            digest,
+            options: {
+              showEffects: true,
+              showObjectChanges: true,
+            },
+          });
+          
+          setRefreshKey(refreshKey + 1);
+          setIsCancelling(prev => ({ ...prev, [listHeroId]: false }));
+        },
+        onError: () => {
+          setIsCancelling(prev => ({ ...prev, [listHeroId]: false }));
+        }
+      }
+    );
+  };
+
   if (error) {
     return (
       <Card>
@@ -188,11 +258,22 @@ export default function SharedObjects({ refreshKey, setRefreshKey }: RefreshProp
     <Flex direction="column" gap="4">
       <Flex justify="between" align="center">
         <Heading size="6">Hero Marketplace ({listedHeroes.length})</Heading>
-        {isAdmin && (
-          <Badge color="red" size="2">
-            Admin Panel Active
-          </Badge>
-        )}
+        <Flex gap="2">
+          {isAdmin ? (
+            <Badge color="red" size="2">
+              ✅ Admin Panel Active
+            </Badge>
+          ) : (
+            <Badge color="gray" size="2">
+              ❌ Not Admin
+            </Badge>
+          )}
+          {adminCapId && (
+            <Badge color="blue" size="2">
+              AdminCap: ...{adminCapId.slice(-6)}
+            </Badge>
+          )}
+        </Flex>
       </Flex>
       
       {listedHeroes.length === 0 ? (
@@ -207,6 +288,7 @@ export default function SharedObjects({ refreshKey, setRefreshKey }: RefreshProp
             const fields = listHero.fields as ListHero;
             const heroFields = fields.nft.fields;
             const priceInSui = Number(fields.price) / 1_000_000_000;
+            const isMyListing = fields.seller === account?.address;
 
             return (
               <Card key={listHeroId} style={{ padding: "16px" }}>
@@ -230,7 +312,7 @@ export default function SharedObjects({ refreshKey, setRefreshKey }: RefreshProp
                   <Flex direction="column" gap="2">
                     <Flex align="center" gap="2">
                       <Text size="5" weight="bold">{heroFields.name}</Text>
-                      {fields.seller === account?.address && (
+                      {isMyListing && (
                         <Badge color="orange" size="1">
                           Your Listing
                         </Badge>
@@ -243,6 +325,53 @@ export default function SharedObjects({ refreshKey, setRefreshKey }: RefreshProp
                       Seller: {fields.seller.slice(0, 6)}...{fields.seller.slice(-4)}
                     </Text>
                   </Flex>
+
+                  {/* My Listing Controls - Only show if it's my listing */}
+                  {isMyListing && (
+                    <Flex direction="column" gap="2" style={{ 
+                      backgroundColor: "var(--orange-2)", 
+                      padding: "12px", 
+                      borderRadius: "8px",
+                      border: "1px solid var(--orange-6)"
+                    }}>
+                      <Text size="2" weight="bold" color="orange">Your Listing - Manage</Text>
+                      <Text size="2" color="gray">
+                        Current price: {priceInSui.toFixed(2)} SUI
+                      </Text>
+                      <TextField.Root
+                        placeholder="Enter new price in SUI"
+                        type="number"
+                        size="2"
+                        value={newPrice[listHeroId] || ""}
+                        onChange={(e) => setNewPrice(prev => ({
+                          ...prev,
+                          [listHeroId]: e.target.value
+                        }))}
+                      />
+                      <Flex gap="2">
+                        <Button 
+                          onClick={() => handleUpdateMyPrice(listHeroId, newPrice[listHeroId])}
+                          disabled={!newPrice[listHeroId]?.trim() || isChangingPrice[listHeroId]}
+                          loading={isChangingPrice[listHeroId]}
+                          color="orange"
+                          size="2"
+                          style={{ flex: 1 }}
+                        >
+                          {isChangingPrice[listHeroId] ? "Updating..." : "Update Price"}
+                        </Button>
+                        <Button 
+                          onClick={() => handleCancelMyListing(listHeroId)}
+                          disabled={isCancelling[listHeroId]}
+                          loading={isCancelling[listHeroId]}
+                          color="red"
+                          size="2"
+                          style={{ flex: 1 }}
+                        >
+                          {isCancelling[listHeroId] ? "Cancelling..." : "Cancel Listing"}
+                        </Button>
+                      </Flex>
+                    </Flex>
+                  )}
 
                   {/* Buy Button - Anyone can buy including owner */}
                   <Button 

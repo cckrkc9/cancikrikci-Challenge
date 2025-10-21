@@ -1,6 +1,7 @@
 module challenge::hero;
 
 use std::string::String;
+use sui::event;
 
 // ========= STRUCTS =========
 public struct Hero has key, store {
@@ -15,20 +16,43 @@ public struct HeroMetadata has key, store {
     timestamp: u64,
 }
 
+// ========= EVENTS =========
+
+public struct HeroCreated has copy, drop {
+    hero_id: ID,
+    name: String,
+    power: u64,
+    timestamp: u64,
+}
+
 // ========= FUNCTIONS =========
 
 #[allow(lint(self_transfer))]
 public fun create_hero(name: String, image_url: String, power: u64, ctx: &mut TxContext) {
+    let hero = Hero {
+        id: object::new(ctx),
+        name,
+        image_url,
+        power,
+    };
     
-    // TODO: Create a new Hero struct with the given parameters
-        // Hints:
-        // Use object::new(ctx) to create a unique ID
-        // Set name, image_url, and power fields
-    // TODO: Transfer the hero to the transaction sender
-    // TODO: Create HeroMetadata and freeze it for tracking
-        // Hints:
-        // Use ctx.epoch_timestamp_ms() for timestamp
-    //TODO: Use transfer::freeze_object() to make metadata immutable
+    let hero_id = object::id(&hero);
+    
+    transfer::public_transfer(hero, ctx.sender());
+    
+    event::emit(HeroCreated {
+        hero_id,
+        name,
+        power,
+        timestamp: ctx.epoch_timestamp_ms(),
+    });
+    
+    let metadata = HeroMetadata {
+        id: object::new(ctx),
+        timestamp: ctx.epoch_timestamp_ms(),
+    };
+    
+    transfer::freeze_object(metadata);
 }
 
 // ========= GETTER FUNCTIONS =========

@@ -19,6 +19,7 @@ import { useState } from "react";
 import { useNetworkVariable } from "../networkConfig";
 import { Hero } from "../types/hero";
 import { transferHero } from "../utility/helpers/transfer_hero";
+import { transferAdminCap } from "../utility/helpers/transfer_admin_cap";
 import { listHero } from "../utility/marketplace/list_hero";
 import { createArena } from "../utility/arena/create_arena";
 import { RefreshProps } from "../types/props";
@@ -30,10 +31,12 @@ export function OwnedObjects({ refreshKey, setRefreshKey }: RefreshProps) {
   const [transferAddress, setTransferAddress] = useState<{
     [key: string]: string;
   }>({});
+  const [adminCapTransferAddress, setAdminCapTransferAddress] = useState("");
   const [listPrice, setListPrice] = useState<{ [key: string]: string }>({});
   const [isTransferring, setIsTransferring] = useState<{
     [key: string]: boolean;
   }>({});
+  const [isTransferringAdminCap, setIsTransferringAdminCap] = useState(false);
   const [isListing, setIsListing] = useState<{ [key: string]: boolean }>({});
   const [isCreatingBattle, setIsCreatingBattle] = useState<{
     [key: string]: boolean;
@@ -59,6 +62,24 @@ export function OwnedObjects({ refreshKey, setRefreshKey }: RefreshProps) {
     {
       enabled: !!account && !!packageId,
       queryKey: ["getOwnedObjects", account?.address, packageId, refreshKey],
+    },
+  );
+
+  const { data: adminCapData } = useSuiClientQuery(
+    "getOwnedObjects",
+    {
+      owner: account?.address as string,
+      filter: {
+        StructType: `${packageId}::marketplace::AdminCap`,
+      },
+      options: {
+        showContent: true,
+        showType: true,
+      },
+    },
+    {
+      enabled: !!account && !!packageId,
+      queryKey: ["getOwnedObjects", "AdminCap", account?.address, packageId, refreshKey],
     },
   );
 
@@ -157,6 +178,35 @@ export function OwnedObjects({ refreshKey, setRefreshKey }: RefreshProps) {
     );
   };
 
+  const handleTransferAdminCap = (adminCapId: string, address: string) => {
+    if (!address.trim()) return;
+
+    setIsTransferringAdminCap(true);
+
+    const tx = transferAdminCap(adminCapId, address);
+    signAndExecute(
+      { transaction: tx },
+      {
+        onSuccess: async ({ digest }) => {
+          await suiClient.waitForTransaction({
+            digest,
+            options: {
+              showEffects: true,
+              showObjectChanges: true,
+            },
+          });
+
+          setAdminCapTransferAddress("");
+          setRefreshKey(refreshKey + 1);
+          setIsTransferringAdminCap(false);
+        },
+        onError: () => {
+          setIsTransferringAdminCap(false);
+        },
+      },
+    );
+  };
+
   if (!account) {
     return (
       <Card>
@@ -185,8 +235,45 @@ export function OwnedObjects({ refreshKey, setRefreshKey }: RefreshProps) {
     (obj) => obj.data?.content && "fields" in obj.data.content,
   );
 
+  const adminCap = adminCapData?.data?.[0];
+  const adminCapId = adminCap?.data?.objectId;
+
   return (
-    <Flex direction="column" gap="4">
+    <Flex direction="column" gap="6">
+      {adminCap && (
+        <Card style={{ padding: "16px", backgroundColor: "var(--red-2)", border: "2px solid var(--red-6)" }}>
+          <Flex direction="column" gap="3">
+            <Flex align="center" gap="2">
+              <Badge color="red" size="3">
+                🔑 Admin Capability
+              </Badge>
+              <Text size="2" color="gray" style={{ fontFamily: "monospace" }}>
+                {adminCapId?.slice(0, 8)}...{adminCapId?.slice(-8)}
+              </Text>
+            </Flex>
+            <Text size="2" color="gray">
+              Transfer this capability to make someone else the admin
+            </Text>
+            <Flex gap="2">
+              <TextField.Root
+                placeholder="Recipient address"
+                value={adminCapTransferAddress}
+                onChange={(e) => setAdminCapTransferAddress(e.target.value)}
+                style={{ flex: 1 }}
+              />
+              <Button
+                onClick={() => handleTransferAdminCap(adminCapId!, adminCapTransferAddress)}
+                disabled={!adminCapTransferAddress.trim() || isTransferringAdminCap}
+                loading={isTransferringAdminCap}
+                color="red"
+              >
+                {isTransferringAdminCap ? "Transferring..." : "Transfer AdminCap"}
+              </Button>
+            </Flex>
+          </Flex>
+        </Card>
+      )}
+
       <Heading size="6">Your Heroes ({heroes.length})</Heading>
 
       {heroes.length === 0 ? (

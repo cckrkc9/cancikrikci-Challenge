@@ -11,6 +11,18 @@ export default function EventsHistory() {
         method: "queryEvents",
         params: {
           query: {
+            MoveEventType: `${packageId}::hero::HeroCreated`,
+          },
+          limit: 20,
+          order: "descending",
+        },
+        queryKey: ["queryEvents", packageId, "HeroCreated"],
+        enabled: !!packageId,
+      },
+      {
+        method: "queryEvents",
+        params: {
+          query: {
             MoveEventType: `${packageId}::marketplace::HeroListed`,
           },
           limit: 20,
@@ -59,6 +71,7 @@ export default function EventsHistory() {
   });
 
   const [
+    { data: heroCreatedEvents, isPending: isHeroCreatedPending },
     { data: listedEvents, isPending: isListedPending },
     { data: boughtEvents, isPending: isBoughtPending },
     { data: battleCreatedEvents, isPending: isBattleCreatedPending },
@@ -78,6 +91,7 @@ export default function EventsHistory() {
   };
 
   if (
+    isHeroCreatedPending ||
     isListedPending ||
     isBoughtPending ||
     isBattleCreatedPending ||
@@ -91,6 +105,10 @@ export default function EventsHistory() {
   }
 
   const allEvents = [
+    ...(heroCreatedEvents?.data || []).map((event) => ({
+      ...event,
+      type: "hero_created" as const,
+    })),
     ...(listedEvents?.data || []).map((event) => ({
       ...event,
       type: "listed" as const,
@@ -131,23 +149,27 @@ export default function EventsHistory() {
                   <Flex align="center" gap="3">
                     <Badge
                       color={
-                        event.type === "listed"
-                          ? "blue"
-                          : event.type === "bought"
-                            ? "green"
-                            : event.type === "battle_created"
-                              ? "orange"
-                              : "red"
+                        event.type === "hero_created"
+                          ? "purple"
+                          : event.type === "listed"
+                            ? "blue"
+                            : event.type === "bought"
+                              ? "green"
+                              : event.type === "battle_created"
+                                ? "orange"
+                                : "red"
                       }
                       size="2"
                     >
-                      {event.type === "listed"
-                        ? "Hero Listed"
-                        : event.type === "bought"
-                          ? "Hero Bought"
-                          : event.type === "battle_created"
-                            ? "Arena Created"
-                            : "Battle Completed"}
+                      {event.type === "hero_created"
+                        ? "Hero Created"
+                        : event.type === "listed"
+                          ? "Hero Listed"
+                          : event.type === "bought"
+                            ? "Hero Bought"
+                            : event.type === "battle_created"
+                              ? "Arena Created"
+                              : "Battle Completed"}
                     </Badge>
                     <Text size="3" color="gray">
                       {formatTimestamp(event.timestampMs!)}
@@ -155,6 +177,24 @@ export default function EventsHistory() {
                   </Flex>
 
                   <Flex align="center" gap="4" wrap="wrap">
+                    {event.type === "hero_created" && (
+                      <>
+                        <Text size="3">
+                          <strong>⭐ Hero Name:</strong> {eventData.name}
+                        </Text>
+                        <Text size="3">
+                          <strong>💪 Power:</strong> {eventData.power}
+                        </Text>
+                        <Text
+                          size="3"
+                          color="gray"
+                          style={{ fontFamily: "monospace" }}
+                        >
+                          ID: {eventData.hero_id.slice(0, 8)}...
+                        </Text>
+                      </>
+                    )}
+
                     {(event.type === "listed" || event.type === "bought") && (
                       <>
                         <Text size="3">
